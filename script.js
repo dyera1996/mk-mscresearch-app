@@ -265,7 +265,26 @@ function toggleSlideListExpand(bid) {
   else expandedSlideLists.add(bid);
 }
 
-/* ===================== REGISTER ===================== */
+/* ===================== ID GENERATOR ===================== */
+function getNextPatientId() {
+  const ids = state.patients
+    .filter(p => !p.simulated && p.id.startsWith('P'))
+    .map(p => parseInt(p.id.replace('P', ''), 10))
+    .filter(n => !isNaN(n))
+    .sort((a, b) => a - b);
+
+  let nextId = 1;
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i] === nextId) {
+      nextId++;
+    } else if (ids[i] > nextId) {
+      break; // Found a gap
+    }
+  }
+  return 'P' + String(nextId).padStart(2, '0');
+}
+
+/* ===================== REGISTER & EDIT ===================== */
 function registerPatient(e) {
   e.preventDefault();
   const age = parseInt($('f_age').value, 10);
@@ -275,15 +294,15 @@ function registerPatient(e) {
   const simCount = state.patients.filter(p => p.simulated).length;
   const maxP = getMaxPatients();
 
+  const id = getNextPatientId();
+
   if (realCount >= maxP) {
     let msg = `You have reached your target of ${maxP} real patients.\n\n`;
     if (simCount > 0) msg += `(${simCount} simulated patient${simCount > 1 ? 's' : ''} also in the app)\n\n`;
-    msg += `Register an additional patient (P${String(state.seqPatient + 1).padStart(2, '0')}) anyway?\n\nTip: increase "Max patients" in Settings if this is intentional.`;
+    msg += `Register an additional patient (${id}) anyway?\n\nTip: increase "Max patients" in Settings if this is intentional.`;
     if (!confirm(msg)) return;
   }
 
-  state.seqPatient++;
-  const id = 'P' + String(state.seqPatient).padStart(2, '0');
   const now = Date.now();
   const groups = getGroups();
 
@@ -313,7 +332,11 @@ function registerPatient(e) {
     createdAt: now
   });
 
-  expandedPatients.add(id); // <-- ADD THIS LINE
+  // Update the sequence tracker just in case (though getNextPatientId handles logic)
+  const num = parseInt(id.replace('P', ''), 10);
+  if (num > state.seqPatient) state.seqPatient = num;
+
+  expandedPatients.add(id);
 
   save();
   $('regForm').reset();
@@ -321,6 +344,44 @@ function registerPatient(e) {
   beep(1);
   toast(`${id} registered — go to Fixation and click each slide chip as you put it in`);
   renderAll();
+}
+
+function openEditPatient(pid) {
+  const p = state.patients.find(x => x.id === pid);
+  if (!p) return;
+
+  $('edit_pid').value = p.id;
+  $('edit_modal_title').innerText = 'Edit Patient ' + p.id;
+
+  $('edit_f_name').value = p.name || '';
+  $('edit_f_age').value = p.age;
+  $('edit_f_sex').value = p.sex;
+  $('edit_f_smoke').value = p.smoking;
+  $('edit_f_notes').value = p.notes || '';
+
+  $('modal-edit-patient').classList.remove('hidden');
+  setTimeout(() => $('edit_f_name').focus(), 50);
+}
+
+function saveEditPatient(e) {
+  e.preventDefault();
+  const pid = $('edit_pid').value;
+  const p = state.patients.find(x => x.id === pid);
+  if (!p) return;
+
+  const age = parseInt($('edit_f_age').value, 10);
+  if (!age || age < 18 || age > 60) { toast('Age must be between 18 and 60'); return; }
+
+  p.name = $('edit_f_name').value.trim();
+  p.age = age;
+  p.sex = $('edit_f_sex').value;
+  p.smoking = $('edit_f_smoke').value;
+  p.notes = $('edit_f_notes').value.trim();
+
+  save();
+  closeModal('modal-edit-patient');
+  renderAll();
+  toast(`Patient ${pid} updated successfully`);
 }
 
 function startSlide(code) {
@@ -618,6 +679,7 @@ function renderPatients() {
         <div>
           <span class="patient-id">${p.id}</span>${p.simulated ? '<span class="sim-badge">SIM</span>' : ''}
           ${p.name ? `<span class="patient-name">${escHtml(p.name)}</span>` : ''}
+          <button class="btn ghost sm" style="padding: 2px 6px; font-size: 0.7rem; margin-left: 8px; vertical-align: middle;" onclick="openEditPatient('${p.id}')">✏️ Edit</button>
           <div class="patient-meta">Age ${p.age} · ${p.sex} · Smoking: ${p.smoking}</div>
           ${p.notes ? `<div class="patient-notes">📝 ${escHtml(p.notes)}</div>` : ''}
         </div>
@@ -910,7 +972,7 @@ function startBatch() {
     stepLog: []
   });
 
-  expandedProtocols.add(id); // <-- ADD THIS LINE
+  expandedProtocols.add(id);
 
   selected.clear();
   save();
@@ -2389,7 +2451,6 @@ function importJSON(e) {
   reader.onload = ev => {
     try {
       const parsed = JSON.parse(ev.target.result);
-      // Support new wrapped format AND old bare-state format
       const data = (parsed && parsed.state) ? parsed.state : parsed;
       const meta = (parsed && parsed._schemaVersion) ? parsed : null;
 
